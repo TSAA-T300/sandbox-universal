@@ -18,7 +18,8 @@
 # 改稱文件與圖片工具）、Chromium、TeX Live。各部分的位置：
 # Rust 在 /usr/lib/rust-<版號>（指令連到 /usr/local/bin）、
 # LibreOffice 在 /opt/libreoffice<版號>、Chromium 無頭版在 /opt/pw-browsers、Node.js 在 /usr/local、預裝的 Node.js 套件在
-# /opt/node-packages、映像自帶的設定檔與腳本在 rootfs/（放到 /etc/km-sandbox、/usr/local/bin、/usr/share/doc/km-sandbox）。
+# /opt/node-packages、映像自帶的設定檔與腳本在 rootfs/（放到 /etc/km-sandbox、/etc/fonts/conf.d、/usr/local/bin、
+# /usr/share/doc/km-sandbox）。
 #
 # build context 的檔案一律先 COPY 到 /tmp/km-build，再由 RUN 以 install 放到定位並指定權限，不直接 COPY 到最終位置：
 # git 只記錄檔案可不可執行，其餘權限跟著建置主機的 umask 走；COPY 目錄時，連映像裡既有的 /etc、/usr 都會被改成來源目錄的
@@ -117,12 +118,14 @@ RUN HOME=/work /sandbox/.venv/bin/python -c "import matplotlib.pyplot as plt, ma
 
 USER root
 # 映像自帶的檔案：環境設定檔（/etc/km-sandbox/env.sh）、/usr/local/bin 的包裝腳本
-# （python、pip 導向 venv；java、javac 帶入配額；go 保住預建的快取；sandbox-info）、/usr/share/doc/km-sandbox 的腳本與注意事項。
+# （python、pip 導向 venv；java、javac 帶入配額；go 保住預建的快取；sandbox-info）、/usr/share/doc/km-sandbox 的腳本與注意事項、
+# fontconfig 的字型別名（Office 常用字型的替代字型，說明見該檔）。
 # 放在套件安裝之後：改這些檔案時不必重裝套件。
 # LibreOffice 的預設值（中日韓文字的預設文件語言，說明見該檔）放進它的設定目錄
 COPY rootfs/ /tmp/km-build/rootfs/
 RUN . /usr/share/doc/km-sandbox/versions.env \
  && install -m 644 /tmp/km-build/rootfs/etc/km-sandbox/* /etc/km-sandbox/ \
+ && install -m 644 /tmp/km-build/rootfs/etc/fonts/conf.d/* /etc/fonts/conf.d/ \
  && install -m 755 /tmp/km-build/rootfs/usr/local/bin/* /usr/local/bin/ \
  && install -m 644 /tmp/km-build/rootfs/usr/share/doc/km-sandbox/* /usr/share/doc/km-sandbox/ \
  && install -m 644 /usr/share/doc/km-sandbox/libreoffice-defaults.xcd \

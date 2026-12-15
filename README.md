@@ -4,7 +4,7 @@
 預裝 9 種程式語言、文件與圖片工具、無頭 Chromium 與中文字型，AI Agent 的技能腳本與單支程式不必臨時安裝套件，
 就能在斷網的沙盒內執行。Anthropic 官方的 pptx、docx、xlsx、pdf 四個技能需要的依賴都在內（2026-11-13 以這四個技能的腳本流程實測通過）。
 
-- Docker Hub：`t300/sandbox-universal`（目前版本 2.0.0，版號在 `version.py`）
+- Docker Hub：`t300/sandbox-universal`（目前版本 2.1.0，版號在 `version.py`）
 - 映像內的路徑沿用開發時的名稱 `km-sandbox`，例如 `/etc/km-sandbox`、`/usr/share/doc/km-sandbox`。
 
 ## 使用方式
@@ -34,7 +34,7 @@
 | Node.js 套件 | pptxgenjs、docx、pdf-lib、sharp、react、react-dom、react-icons、typescript、tsx、playwright，見 `node-packages/package.json` | `/opt/node-packages`；`/node_modules` 連到它的 `node_modules`，任何目錄的程式都能 `require` 或 `import`（對 npm 的影響見表格下方） |
 | 文件與圖片工具 | LibreOffice（官方 deb）、poppler-utils、qpdf、pdftk、pandoc、tesseract（英文、繁體中文）、ImageMagick、TeX Live（xelatex、中文排版）；沒有 ffmpeg 等影音轉檔工具（見「授權」） | LibreOffice 在 `/opt/libreoffice<版號>`，其餘是 apt 套件 |
 | 瀏覽器 | Chromium 無頭版（由 Playwright 下載，只裝 headless shell） | `/opt/pw-browsers` |
-| 字型 | Noto Sans／Serif CJK、文泉驛微米黑（reportlab 需要 TrueType 外框）、文泉驛正黑、文鼎明體、Liberation、DejaVu、Noto Color Emoji | apt 套件 |
+| 字型 | Noto Sans／Serif CJK、文泉驛微米黑（reportlab 需要 TrueType 外框）、文泉驛正黑、文鼎明體、文鼎ＰＬ中楷、Liberation、DejaVu、TeX Gyre、Noto Color Emoji；文件或網頁指定映像沒有的 Office 字型（新細明體、標楷體、微軟正黑體、Bookman Old Style 等）時，換成同類型的字型（見「映像自帶的檔案」） | apt 套件 |
 | 小工具 | git、ripgrep、sqlite3、7zip、zip／unzip、jq、bc、curl、file | apt 套件 |
 
 根目錄的 `/node_modules` 連結對 npm 有一個副作用：npm 會從目前目錄往上找第一個有 `package.json` 或 `node_modules` 的目錄當專案，
@@ -51,7 +51,7 @@ Python 的可以。pytest、ruff 的快取由設定檔關掉，不在工作目�
 
 ## 映像自帶的檔案
 
-映像自帶的檔案放在 `rootfs/`，建置時放到映像的同一個路徑。擁有者與權限由 Dockerfile 指定（root；`etc/km-sandbox` 與
+映像自帶的檔案放在 `rootfs/`，建置時放到映像的同一個路徑。擁有者與權限由 Dockerfile 指定（root；`etc/km-sandbox`、`etc/fonts/conf.d` 與
 `usr/share/doc/km-sandbox` 的檔案 644、`usr/local/bin` 的檔案 755），不跟著建置主機的 umask 走：
 
 | 路徑 | 用途 |
@@ -59,6 +59,7 @@ Python 的可以。pytest、ruff 的快取由設定檔關掉，不在工作目�
 | `/etc/km-sandbox/env.sh` | 環境設定檔。OpenShell 執行指令時不帶映像的 ENV（只保留 PATH，HOME 為 `/work`），呼叫端在執行腳本前先帶入 `SANDBOX_CPU_LIMIT`／`SANDBOX_MEMORY_LIMIT` 再載入它：設定 UTF-8 語系、`FC_LANG=zh-TW`（沒指定字型時用繁體字形）、`PLAYWRIGHT_BROWSERS_PATH`、`JAVA_HOME`、時區 `TZ=Asia/Taipei`、cmake 的預設產生器 Ninja（沙盒內 make 不能執行指令）、npm 連不上套件庫時不重試也不送 audit（網路政策只准讀取時，audit 的 POST 會被擋）、Go 不連模組代理（`GOPROXY=off`）、pytest 與 ruff 不寫快取（`PYTEST_ADDOPTS`、`RUFF_NO_CACHE`）、R 自行安裝套件的目錄（`R_LIBS_USER`＝`/sandbox/R/library`，映像裡已建好）、gem 的預設參數（`GEMRC`）、cargo 信任 OpenShell 憑證的設定（沙盒帶入 `SSL_CERT_FILE` 時設 `CARGO_HTTP_CAINFO`），並依 CPU 上限設定各 runtime 的執行緒數（含 cargo 的 `CARGO_BUILD_JOBS`）（`SANDBOX_THREADS`＝上限無條件進位，至少 1）、依記憶體上限設定 Java 與 Node.js 的 heap |
 | `/etc/km-sandbox/php-timezone.ini` | PHP 不看 `TZ`：`env.sh` 以 `PHP_INI_SCAN_DIR` 讓 PHP 另外讀這個檔，時區沿用 `TZ` 的值 |
 | `/etc/km-sandbox/gemrc` | gem 的預設參數：`--user-install`（系統的 gem 目錄在沙盒內唯讀，改裝進家目錄）與 `--no-document`；`env.sh` 以 `GEMRC` 指到它 |
+| `/etc/fonts/conf.d/99-zh-tw-aliases.conf` | fontconfig 的字型別名，LibreOffice 與 Chromium 都採用：文件或網頁指定映像沒有的 Office 字型時，換成同類型的字型。新細明體、細明體、PMingLiU、MingLiU 換成 Noto Serif CJK TC；標楷體、DFKai-SB 換成文鼎ＰＬ中楷（AR PL KaitiM Big5），中楷沒有的字用 Noto Serif CJK TC；微軟正黑體與 Windows 的韓文字型換成 Noto CJK 的繁中版本；Bookman Old Style、Century Schoolbook、Palatino Linotype 換成 TeX Gyre Bonum、Schola、Pagella。最後這三組是 fontconfig 內建的對照（字形相近或字寬相同的字型），但內建的是弱對應，`env.sh` 設了 `FC_LANG=zh-TW` 時會輸給支援繁中的 Noto CJK，所以也寫在這個檔 |
 | `/usr/local/bin/python`、`python3`、`pip`、`pip3` | 導向 venv 的包裝：只有系統預設 PATH 時，不帶路徑的 `python` 仍然進 venv |
 | `/usr/local/bin/java`、`javac` | 依 `SANDBOX_THREADS` 與記憶體上限帶上 `-XX:ActiveProcessorCount`、`-XX:MaxRAM`；沒有載入設定檔時不加參數 |
 | `/usr/local/bin/go` | 執行前把編譯快取的「上次清理時間」記為現在：go 會清掉 5 天沒用到的快取項目，不處理的話預建的標準函式庫快取在每個沙盒第一次建置後就少掉沒用到的部分 |
@@ -101,7 +102,7 @@ Playwright 的 Python 套件（`requirements.txt`）與 Node.js 套件（`node-p
 
 1. 建置的最後一個階段會執行它，沒通過就建不出映像。檢查另開一個建置階段，過程中產生的暫存檔與快取不會留在映像裡。
 2. 加上 `--licenses` 時，另外比對三份授權清單是否涵蓋所有已安裝的套件，並檢查清單的授權全文與授權欄（見「第三方授權清單」）。
-3. 在真的 OpenShell 沙盒內執行，才驗得到沙盒政策與資源上限之下的行為（2026-11-17 實測：121 項，1 核／1 GiB 的沙盒內 45 秒跑完）。
+3. 在真的 OpenShell 沙盒內執行，才驗得到沙盒政策與資源上限之下的行為（2026-12-16 實測 2.1.0：135 項，1 核／1 GiB 的沙盒內 51 秒跑完）。
 
 手動執行：
 
@@ -116,7 +117,7 @@ docker run --rm --network none -u sandbox -e HOME=/work -e SANDBOX_CPU_LIMIT=1 -
 bash script/build-docker-image.sh
 ```
 
-映像名由 `script/get-image-name.sh` 依 `version.py` 決定（`t300/sandbox-universal:2.0.0`）。
+映像名由 `script/get-image-name.sh` 依 `version.py` 決定（`t300/sandbox-universal:2.1.0`）。
 建置主機需能連 Docker Hub、Ubuntu apt、PyPI、npm、LibreOffice 與 Node.js 的官方下載站，以及 Playwright 的瀏覽器下載站。
 
 ## 調整映像內容
@@ -134,7 +135,7 @@ bash script/build-docker-image.sh
 2. 需要環境變數或啟動參數才能在沙盒內使用的工具，設定寫在 `rootfs/etc/km-sandbox/env.sh` 或 `/usr/local/bin` 的包裝。
    `env.sh` 由呼叫端在子 shell 內載入，只有 export 的變數會帶給腳本，`umask`、`ulimit`、`cd` 與函式都不會生效；
    `env.sh` 不輸出任何文字，載入時有輸出、語法錯誤或 `exit` 都代表沒有正常載入。使用時要注意的事寫在
-   `rootfs/usr/share/doc/km-sandbox/TOOLS-notes.md`。`rootfs/` 只有三個目錄（`etc/km-sandbox`、`usr/local/bin`、
+   `rootfs/usr/share/doc/km-sandbox/TOOLS-notes.md`。`rootfs/` 只有四個目錄（`etc/km-sandbox`、`etc/fonts/conf.d`、`usr/local/bin`、
    `usr/share/doc/km-sandbox`），Dockerfile 逐一以指定的權限安裝；要放到別的目錄時，Dockerfile 要補上對應的 `install`。
 3. 在 `rootfs/usr/share/doc/km-sandbox/check-image.sh` 補上新工具的檢查。只在沙盒政策下才會出現的問題，另外補一個不靠沙盒也驗得到的案例。
 4. `bash script/build-docker-image.sh` 建置，再重新產生 pip、npm 兩份授權清單（見「第三方授權清單」）並重建一次；系統套件那份建置時自動產生。

@@ -68,7 +68,7 @@ echo "== 執行身分、檔案權限、指令與預建快取 =="
 if [ "$(id -u):$(id -g)" = "1000:1000" ] && [ "$(id -un)" = "sandbox" ]; then ok "執行身分是 sandbox（uid/gid 1000）"; else bad "執行身分" "$(id)"; fi
 # 映像自帶的檔案與系統目錄的權限是建置時指定的，不跟著建置主機的 umask 走；沙盒帳號在這些位置沒有任何可寫的東西
 BAD=$(
-    stat -c '%U:%G %a %n' /etc/km-sandbox/env.sh 2>&1 | grep -vxF 'root:root 644 /etc/km-sandbox/env.sh'
+    stat -c '%U:%G %a %n' /etc/km-sandbox/env.sh /etc/fonts/conf.d/99-zh-tw-aliases.conf 2>&1 | grep -vE '^root:root 644 /'
     stat -c '%U:%G %a %n' /usr/local/bin/python /usr/local/bin/python3 /usr/local/bin/pip /usr/local/bin/pip3 \
         /usr/local/bin/java /usr/local/bin/javac /usr/local/bin/go /usr/local/bin/sandbox-info \
         /etc /etc/km-sandbox /usr /usr/local /usr/local/bin /usr/share /usr/share/doc /usr/share/doc/km-sandbox /opt 2>&1 \
@@ -132,6 +132,13 @@ for pair in "python3 --version" "node --version" "tsc --version" "soffice --vers
     if [ -z "$v" ] || ! printf '%s' "$INFO" | grep -qF -- "$v"; then MISMATCH="$MISMATCH [$pair → ${v:-取不到版本}]"; fi
 done
 if [ -z "$MISMATCH" ]; then ok "sandbox-info 的版本與實際一致"; else bad "sandbox-info 的版本與實際不符" "$MISMATCH"; fi
+# 只看注意事項那一段：已安裝清單本身就列了 pdf-lib、reportlab、pypdf 這些套件名稱
+NOTES=$(printf '%s' "$INFO" | sed -n '/^## 注意事項/,$p')
+MISSING=""
+for w in 新細明體 細明體 標楷體 微軟正黑體 "AR PL KaitiM Big5" "TeX Gyre" 方塊 pdf-lib reportlab registerFont pypdf; do
+    printf '%s' "$NOTES" | grep -qF -- "$w" || MISSING="$MISSING $w"
+done
+if [ -z "$MISSING" ]; then ok "注意事項寫明中文字型的替代對照、罕用字與中文 PDF 的寫法"; else bad "注意事項缺少中文字型或中文 PDF 的說明" "$MISSING"; fi
 
 echo "== Python 套件、matplotlib、reportlab、多行程 =="
 # 虛擬環境裝到的每個套件與版本都要與鎖定檔相同：requirements.txt 加了套件卻沒有重新產生 constraints.txt 時，
@@ -499,6 +506,91 @@ if [ -s shot_node.png ] && pdftotext shot_node.pdf - 2> /dev/null | grep -q '沙
 else
     bad "Node.js 的 Playwright 輸出" "shot_node.png 或 shot_node.pdf 不正確"
 fi
+
+echo "== Office 常用字型的替代字型 =="
+# 文件或網頁指定映像沒有的 Office 字型時，/etc/fonts/conf.d/99-zh-tw-aliases.conf 的別名換成同類型的字型（明體、楷體），
+# Bookman Old Style、Century Schoolbook、Palatino Linotype 換成 TeX Gyre（fontconfig 內建的別名是弱對應，
+# 在 FC_LANG=zh-TW 下會輸給 Noto CJK，所以也寫在同一份別名檔）。
+# 以 PDF 內嵌的字型名稱比對：文鼎ＰＬ中楷（AR PL KaitiM Big5）在 PDF 裡叫 ZenKai-Medium
+# expect_fonts <名稱> <PDF> <要有的字型（空白分隔，比對名稱的一部分）> [不能有的字型（grep -E 樣式）]
+expect_fonts() {
+    local name="$1" pdf="$2" want="$3" deny="${4:-}" got f missing=""
+    got=$(pdffonts "$pdf" 2> /dev/null | tail -n +3 | awk '{print $1}' | sed 's/^[A-Z]*+//' | sort -u | tr '\n' ' ')
+    for f in $want; do printf '%s' "$got" | grep -qF -- "$f" || missing="$missing $f"; done
+    if [ -n "$got" ] && [ -z "$missing" ] && { [ -z "$deny" ] || ! printf '%s' "$got" | grep -qE -- "$deny"; }; then ok "$name"
+    else bad "$name" "內嵌的字型：${got:-讀不到 $pdf}"; fi
+}
+mkdir -p fonts
+check "以 python-docx 建立指定字型的文件" python - << 'PY'
+from docx import Document
+from docx.oxml.ns import qn
+
+
+def add(doc, font, text):
+    run = doc.add_paragraph().add_run(text)
+    run.font.name = font
+    run._element.get_or_add_rPr().get_or_add_rFonts().set(qn("w:eastAsia"), font)
+
+
+for path, runs in {
+    "fonts/ming_kai.docx": [("新細明體", "新細明體：繁體中文測試"), ("標楷體", "標楷體：繁體中文測試")],
+    "fonts/kai_missing.docx": [("標楷體", "们")],
+    "fonts/latin.docx": [("Arial", "Arial text"), ("Times New Roman", "Times New Roman text")],
+}.items():
+    doc = Document()
+    for font, text in runs:
+        add(doc, font, text)
+    doc.save(path)
+PY
+check "以 pptxgenjs 建立指定字型的簡報" node -e "
+const pptxgen = require('pptxgenjs');
+function make(file, texts) {
+  const pres = new pptxgen();
+  const slide = pres.addSlide();
+  texts.forEach(([text, fontFace], i) => slide.addText(text, { x: 0.5, y: 0.5 + i * 1.5, w: 9, h: 1, fontSize: 24, ...(fontFace ? { fontFace } : {}) }));
+  return pres.writeFile({ fileName: file });
+}
+Promise.all([
+  make('fonts/kai_text.pptx', [['標楷體：繁體中文測試', '標楷體']]),
+  make('fonts/kai_theme.pptx', [['主題的東亞字型：繁體中文測試']]),
+  make('fonts/safe_fonts.pptx', [['Bookman Old Style text', 'Bookman Old Style'], ['Century Schoolbook text', 'Century Schoolbook'], ['Palatino Linotype text', 'Palatino Linotype']]),
+]).catch((e) => { console.error(String(e).split('\n')[0]); process.exit(1); });
+"
+# pptxgenjs 的主題沒有指定東亞字型（<a:ea typeface=""/>），改成標楷體；文字本身不指定字型，由主題決定
+check "簡報主題的東亞字型設成標楷體" python - << 'PY'
+import re
+import zipfile
+
+with zipfile.ZipFile("fonts/kai_theme.pptx") as src, zipfile.ZipFile("fonts/kai_theme_ea.pptx", "w", zipfile.ZIP_DEFLATED) as dst:
+    for item in src.infolist():
+        data = src.read(item.filename)
+        if item.filename.startswith("ppt/theme/") and item.filename.endswith(".xml"):
+            text, count = re.subn(r'<a:ea typeface=""\s*/>', '<a:ea typeface="標楷體"/>', data.decode("utf-8"))
+            assert count == 2, (item.filename, count)
+            data = text.encode("utf-8")
+        dst.writestr(item, data)
+PY
+check "Chromium：網頁指定標楷體並輸出 PDF" python - << 'PY'
+from playwright.sync_api import sync_playwright
+
+with sync_playwright() as p:
+    browser = p.chromium.launch()
+    page = browser.new_page()
+    page.set_content("<p style=\"font-family: '標楷體'; font-size: 32px\">標楷體：繁體中文測試</p>")
+    page.pdf(path="fonts/kai_web.pdf")
+    browser.close()
+PY
+check "LibreOffice：指定字型的文件與簡報轉 PDF" $LO --convert-to pdf --outdir fonts \
+    fonts/ming_kai.docx fonts/kai_missing.docx fonts/latin.docx fonts/kai_text.pptx fonts/kai_theme_ea.pptx fonts/safe_fonts.pptx
+expect_fonts "docx 指定新細明體、標楷體：換成 Noto Serif CJK TC 與文鼎ＰＬ中楷，沒有黑體" fonts/ming_kai.pdf "NotoSerifCJKtc ZenKai-Medium" "NotoSansCJK"
+# 「们」不在文鼎ＰＬ中楷內：先確認這個前提，缺字時要退回明體，不是黑體，也不是中楷的方塊
+expect "文鼎ＰＬ中楷沒有「们」" "" fc-list 'AR PL KaitiM Big5:charset=4eec'
+expect_fonts "標楷體的文字含中楷沒有的字：以 Noto Serif CJK TC 呈現" fonts/kai_missing.pdf "NotoSerifCJKtc" "NotoSansCJK|ZenKai"
+expect_fonts "pptx 文字指定標楷體：換成文鼎ＰＬ中楷" fonts/kai_text.pdf "ZenKai-Medium"
+expect_fonts "pptx 主題的東亞字型是標楷體：換成文鼎ＰＬ中楷" fonts/kai_theme_ea.pdf "ZenKai-Medium"
+expect_fonts "pptx 指定 Bookman Old Style、Century Schoolbook、Palatino Linotype：換成 TeX Gyre Bonum、Schola、Pagella" fonts/safe_fonts.pdf "TeXGyreBonum TeXGyreSchola TeXGyrePagella" "DejaVu|Noto"
+expect_fonts "網頁指定標楷體：Chromium 換成文鼎ＰＬ中楷" fonts/kai_web.pdf "ZenKai-Medium"
+expect_fonts "既有的對照不變：Arial、Times New Roman 換成 Liberation Sans、Liberation Serif" fonts/latin.pdf "LiberationSans LiberationSerif"
 
 echo "== markitdown =="
 T0=$(date +%s.%N)

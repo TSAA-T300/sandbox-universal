@@ -23,6 +23,12 @@ fonts-dejavu-core
 fonts-arphic-uming
 fonts-wqy-zenhei
 fonts-noto-color-emoji
+# Office 常用字型的替代字型（對照寫在 /etc/fonts/conf.d/99-zh-tw-aliases.conf）：
+# 文鼎ＰＬ中楷（Arphic Public License）替代標楷體，原本只是 texlive-lang-chinese 的相依，明列才不會因相依改變而消失；
+# TeX Gyre（GUST 字型授權）替代 pptx 常用的 Bookman Old Style、Century Schoolbook、Palatino Linotype。
+# 不用 fonts-urw-base35：它含 AGPL 授權的檔案
+fonts-arphic-bkai00mp
+fonts-texgyre
 # 小工具
 zip
 unzip

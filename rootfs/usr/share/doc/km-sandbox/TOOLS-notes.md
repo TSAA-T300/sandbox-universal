@@ -1,10 +1,10 @@
 ## 注意事項
 
 - **套件安裝**：回傳的 `network_mode` 是 `off` 時不能連網，任何安裝都會失敗，只能用上面列出的內容。`on` 時能連哪些網站由站點的白名單決定，預設放行各語言的官方套件庫：`pip install`（PyPI）、`npm install`（npm）、R 的 `install.packages()`（CRAN）、`gem install`（RubyGems）、`cargo`（crates.io）；只有各自的工具連得到，例如不能用 curl 下載 npm 的套件；而且只准下載，上傳或發佈套件（`npm publish`、`gem push` 等）會被擋（HTTP 403）。Go 的模組不能下載（白名單沒有 Go 的模組代理，`GOPROXY` 設為 `off`）。站點的網路若對某個套件庫做 TLS 檢查（換過憑證），沙盒仍連不上它，這時照實回報即可。裝的套件隨沙盒刪除。安裝時要從原始碼編譯 C／C++ 的套件：Python 的可以（已有標頭檔）；R 與 Ruby 的裝不起來（要用 make，見「C／C++」），Node.js 的也裝不起來（要從 nodejs.org 下載標頭檔，不在白名單）。npm 已設為不重試，連不上時幾秒內就失敗。
-- **中文字型**：已安裝 Noto Sans CJK TC、Noto Serif CJK TC（繁體）、文泉驛微米黑、文泉驛正黑、文鼎明體。Office 文件或 HTML 沒有指定中文字型時，LibreOffice 轉檔與 Chromium 會用 Noto 的繁體字形；要固定字型就明確指定 `Noto Sans CJK TC`。
+- **中文字型**：已安裝 Noto Sans CJK TC、Noto Serif CJK TC（繁體）、文泉驛微米黑、文泉驛正黑、文鼎明體、文鼎ＰＬ中楷（AR PL KaitiM Big5）。Office 文件或 HTML 沒有指定中文字型時，LibreOffice 轉檔與 Chromium 會用 Noto 的繁體字形；要固定字型就明確指定 `Noto Sans CJK TC`。指定了映像沒有的 Office 字型時，換成同類型的字型：新細明體、細明體、PMingLiU、MingLiU → Noto Serif CJK TC；標楷體、DFKai-SB → AR PL KaitiM Big5（中楷沒有的字用 Noto Serif CJK TC）；微軟正黑體（Microsoft JhengHei）→ Noto Sans CJK TC；Bookman Old Style、Century Schoolbook、Palatino Linotype → TeX Gyre Bonum、Schola、Pagella。預覽與轉出的 PDF 看得出明體、楷體，字形與 Windows 的原字型仍不同。CJK 擴充 B 等罕用字沒有字型涵蓋，會顯示成方塊。
 - **時區**：本地時間是台灣時間（`TZ=Asia/Taipei`，+08:00），`date` 與各語言（含 PHP）取得的時間都是；需要 UTC 時在程式內指定。
 - **matplotlib**：預設就是無視窗後端與 Noto Sans CJK TC，直接 `savefig` 即可。
-- **reportlab**：中文要先註冊 TrueType 字型：`pdfmetrics.registerFont(TTFont('WenQuanYiMicroHei', '/usr/share/fonts/truetype/wqy/wqy-microhei.ttc', subfontIndex=0))`。
+- **reportlab 與中文 PDF**：中文要先註冊 TrueType 外框的字型：`pdfmetrics.registerFont(TTFont('WenQuanYiMicroHei', '/usr/share/fonts/truetype/wqy/wqy-microhei.ttc', subfontIndex=0))`；Noto CJK 是 CFF 外框，reportlab 不能用。pdf-lib 不能寫入中文（沒有預裝 `@pdf-lib/fontkit`；它也讀不了 Noto CJK、文泉驛這類 `.ttc` 字型集），中文 PDF 與表單改用 reportlab 與 pypdf：reportlab 產生頁面，或畫一層文字疊到既有頁面；pypdf 合併頁面、填寫表單欄位。
 - **LibreOffice**：`soffice --headless --convert-to pdf <檔案>`；也可轉成 docx、xlsx、pptx。第一次啟動約 2 秒。
 - **PDF 轉圖**：`pdftoppm -jpeg -r 150 in.pdf out`。ImageMagick 的 `convert` 不能直接讀 PDF（沒有 Ghostscript）。
 - **markitdown**：執行時 stderr 會有兩行 onnxruntime 找不到 GPU／NPU 的警告（`device discovery failed`），不影響結果，可以忽略。
