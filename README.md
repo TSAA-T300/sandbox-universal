@@ -23,7 +23,8 @@
 
 ## 映像內容
 
-基底是 Docker 官方的 `ubuntu:24.04`（鎖 digest 以求可重現，建置時先 `apt-get upgrade` 補上安全更新），
+基底是 Docker 官方的 `ubuntu:24.04`（鎖 digest 以求可重現，建置時先 `apt-get upgrade` 補上安全更新；apt 套件庫固定在
+`versions.env` 的時間點，見「清單檔」），
 配方沿 OpenShell 官方 `e2e/python/Dockerfile.workload`。不用 OpenShell 預設的 `nvcr.io/nvidia/base/ubuntu:24.04`：它是 NVIDIA 以
 官方 Ubuntu 加上安全更新重新打包的映像，公開文件無法確認可以再散布以它為底的映像（見「授權」）。
 
@@ -65,7 +66,7 @@ Python 的可以。pytest、ruff 的快取由設定檔關掉，不在工作目�
 | `/usr/local/bin/go` | 執行前把編譯快取的「上次清理時間」記為現在：go 會清掉 5 天沒用到的快取項目，不處理的話預建的標準函式庫快取在每個沙盒第一次建置後就少掉沒用到的部分 |
 | `/usr/local/bin/sandbox-info` | 印出已安裝清單 `TOOLS.md` |
 | `/usr/share/doc/km-sandbox/check-image.sh` | 映像檢查腳本，見「映像檢查」 |
-| `/usr/share/doc/km-sandbox/gen-system-licenses.py` | 建置時依實際安裝的套件產生系統套件的授權清單 `third_party_licenses_system.json`（apt 不鎖版，所以每次建置重新產生，見「第三方授權清單」） |
+| `/usr/share/doc/km-sandbox/gen-system-licenses.py` | 建置時依實際安裝的套件產生系統套件的授權清單 `third_party_licenses_system.json`（跟著實際安裝的 apt 套件，每次建置重新產生，見「第三方授權清單」） |
 | `/usr/share/doc/km-sandbox/gen-tools.sh`、`TOOLS-notes.md` | 建置的最後依實際安裝的版本產生 `TOOLS.md`（任何一個版本取不到就建置失敗）；手寫的只有 `TOOLS-notes.md` 的注意事項 |
 | `/usr/share/doc/km-sandbox/wrap-chromium.sh` | 建置時驗證 `/opt/pw-browsers` 整個目錄的 sha256 與 Chromium 需要的系統函式庫，並把執行檔換成自動帶 `--no-zygote` 的包裝（沙盒內不加就開不了頁面） |
 | `/usr/share/doc/km-sandbox/km_sandbox_hooks.py` | 建置時複製到 venv，並以 `.pth` 檔在直譯器啟動時載入。沙盒內讀不到自己的 CPU 配額，兩個沒有環境變數可設的套件在被匯入後調整：沒有指定執行緒數的 onnxruntime session 改用 `SANDBOX_THREADS`（markitdown 的檔案類型偵測會用到）；joblib 讀不到 `/sys/fs/cgroup` 時不再失敗（scikit-learn 的 `n_jobs` 會用到），CPU 數由設定檔匯出的 `LOKY_MAX_CPU_COUNT` 決定 |
@@ -89,9 +90,11 @@ Python 的可以。pytest、ruff 的快取由設定檔關掉，不在工作目�
 | `constraints.txt` | venv 內所有 Python 套件（含間接相依）的版本。由 `script/update-lock-files.sh` 產生，安裝時以 `-c` 帶入 |
 | `node-packages/package.json` | 要裝的 Node.js 套件，鎖版 |
 | `node-packages/package-lock.json` | 所有 Node.js 套件（含間接相依）的版本與完整性雜湊。由 `script/update-lock-files.sh` 產生，以 `npm ci` 安裝 |
-| `versions.env` | 從官方來源下載的工具：LibreOffice 與 Node.js 的版本、網址、sha256，以及 Playwright 下載的瀏覽器目錄（Chromium 無頭版與 ffmpeg）整棵樹的 sha256；每個值怎麼核對過寫在檔內 |
+| `versions.env` | apt 套件庫的時間點 `APT_SNAPSHOT`；從官方來源下載的工具：LibreOffice 與 Node.js 的版本、網址、sha256，以及 Playwright 下載的瀏覽器目錄（Chromium 無頭版與 ffmpeg）整棵樹的 sha256；每個值怎麼核對過寫在檔內 |
 
-兩份鎖定檔（`constraints.txt`、`package-lock.json`）讓每次建置裝到相同的版本；apt 套件的版本跟著建置當下 Ubuntu 套件庫的內容。
+兩份鎖定檔（`constraints.txt`、`package-lock.json`）與 `APT_SNAPSHOT` 讓每次建置裝到相同的版本。apt 從 Ubuntu 官方的 snapshot 服務
+（`snapshot.ubuntu.com`）取 `APT_SNAPSHOT` 那個時間點的套件庫，所以從頭重新建置也裝到相同版本的 apt 套件；新的安全更新要改這個時間點才會帶入
+（見「調整映像內容」）。
 
 Playwright 的 Python 套件（`requirements.txt`）與 Node.js 套件（`node-packages/package.json`）要鎖同一版，兩者才對應同一個 Chromium；
 檢查腳本會比對。
@@ -118,7 +121,15 @@ bash script/build-docker-image.sh
 ```
 
 映像名由 `script/get-image-name.sh` 依 `version.py` 決定（`t300/sandbox-universal:2.1.0`）。
-建置主機需能連 Docker Hub、Ubuntu apt、PyPI、npm、LibreOffice 與 Node.js 的官方下載站，以及 Playwright 的瀏覽器下載站。
+建置主機需能連 Docker Hub、Ubuntu apt（`archive.ubuntu.com`、`security.ubuntu.com` 與 snapshot 服務 `snapshot.ubuntu.com`）、
+PyPI、npm、LibreOffice 與 Node.js 的官方下載站，以及 Playwright 的瀏覽器下載站。
+
+重新建置裝到的套件版本相同，但映像 ID 不同（建置時間會寫進映像）。要確認兩個映像的內容相同，比對套件與工具的清單：
+
+```bash
+list() { docker run --rm --network none "$1" sh -c 'dpkg-query -W -f "\${Package} \${Version}\n"; pip freeze; cat /usr/share/doc/km-sandbox/TOOLS.md'; }
+diff <(list t300/sandbox-universal:2.1.0) <(list <新建的映像>) && echo 相同
+```
 
 ## 調整映像內容
 
@@ -132,6 +143,8 @@ bash script/build-docker-image.sh
      建置時 sha256 不符會印出實際值，但那一次下載沒有經過憑證檢查，不要直接拿來填。
    - 換 LibreOffice 或 Node.js 的版本改 `versions.env`（版本、網址、sha256 一起改）。sha256 要以官方的 PGP 簽章核對過再填，
      做法寫在 `versions.env` 各項的註解。
+   - 要帶入新的安全更新時，把 `versions.env` 的 `APT_SNAPSHOT` 改成當下的 UTC 時間（格式 `YYYYMMDDTHHMMSSZ`）。新增的 apt 套件
+     在這個時間點的套件庫找不到時也要改。建置後以「建置」一節的指令比對新舊映像，確認只有預期的差異。
 2. 需要環境變數或啟動參數才能在沙盒內使用的工具，設定寫在 `rootfs/etc/km-sandbox/env.sh` 或 `/usr/local/bin` 的包裝。
    `env.sh` 由呼叫端在子 shell 內載入，只有 export 的變數會帶給腳本，`umask`、`ulimit`、`cd` 與函式都不會生效；
    `env.sh` 不輸出任何文字，載入時有輸出、語法錯誤或 `exit` 都代表沒有正常載入。使用時要注意的事寫在
@@ -169,8 +182,8 @@ bash script/build-docker-image.sh
   bash script/generate-third-party-licenses.sh            # 預設對 script/get-image-name.sh 的映像；也可以帶映像名稱
   ```
 
-- 系統套件那份：apt 不鎖版，建置時以 `apt-get upgrade` 取當天的安全更新，從頭建置的版本會比先前產生的清單新，所以不放在 repo，
-  每次建置由 `gen-system-licenses.py` 依實際安裝的套件產生。從映像取出：
+- 系統套件那份：不放在 repo，每次建置由 `gen-system-licenses.py` 依實際安裝的套件產生。版本跟著 `versions.env` 的 `APT_SNAPSHOT`，
+  換時間點時不必另外重新產生。從映像取出：
 
   ```bash
   docker run --rm <映像> cat /usr/share/doc/km-sandbox/third_party_licenses_system.json > third_party_licenses_system.json

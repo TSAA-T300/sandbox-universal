@@ -4,6 +4,8 @@
 #
 # 基底：Docker 官方的 ubuntu:24.04（極簡 Ubuntu，無 Python、無工具），以日期標籤 noble-20261110 加 digest 鎖定以求可重現
 # （換版時取 Docker Hub 上最新的 noble 日期標籤與它的 digest）；安裝套件前以 apt-get upgrade 補上安全更新。
+# apt 套件庫固定在 versions.env 的 APT_SNAPSHOT 時間點（Ubuntu 官方的 snapshot 服務），重新建置裝到相同版本；
+# 換版時改這個時間點，帶入之後的安全更新。
 # 2026-11-17 由 nvcr.io/nvidia/base/ubuntu:24.04 換底：NGC 沒有指定它的授權條款，公開文件無法確認可以再散布，而本映像要
 # 公開發佈；它的內容就是官方 Ubuntu 加上 apt 安全更新。更早（2026-10-02）由
 # ghcr.io/nvidia/openshell-community/sandboxes/base 換底：該 community 倉庫已退役，且 3.4 GB 內容多為本功能用不到的
@@ -23,7 +25,8 @@
 #
 # build context 的檔案一律先 COPY 到 /tmp/km-build，再由 RUN 以 install 放到定位並指定權限，不直接 COPY 到最終位置：
 # git 只記錄檔案可不可執行，其餘權限跟著建置主機的 umask 走；COPY 目錄時，連映像裡既有的 /etc、/usr 都會被改成來源目錄的
-# 權限（2026-11-14 實測）。各清單檔在用到它的步驟前才 COPY，改其中一個不會讓前面的步驟重做。
+# 權限（2026-11-14 實測）。各清單檔在用到它的步驟前才 COPY，改其中一個不會讓前面的步驟重做
+# （versions.env 的 APT_SNAPSHOT 第一步就用到，所以改 versions.env 會從頭重建）。
 #
 # 分成三個階段：image 是映像的全部內容；check 在 image 之上執行檢查腳本；最後的階段是 image 加上 check 產生的通過標記。
 # 檢查另開一個階段，檢查過程留下的暫存檔與快取（例如 onnxruntime 寫在家目錄的裝置識別碼）才不會進到映像，
@@ -31,14 +34,19 @@
 FROM ubuntu:noble-20261110@sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8 AS image
 
 ENV DEBIAN_FRONTEND=noninteractive
-COPY apt-packages.txt /tmp/km-build/
+COPY apt-packages.txt versions.env /tmp/km-build/
+# apt 從 Ubuntu 的 snapshot 服務取 APT_SNAPSHOT 時間點的套件庫。每個 apt 指令都要帶同樣的選項：update 也會下載當下的
+# 套件庫清單，沒帶選項的指令讀到的是當下的版本。snapshot 只走 https，對它跳過憑證檢查：基底沒有 ca-certificates，
+# 有些建置環境的網路會以 TLS 檢查換掉憑證；套件的完整性由 apt 以 Ubuntu 的 GPG 簽章核對，不受影響。
 # poppler-data 唯一的 AGPL-3+ 檔案（Ghostscript 的字元對應表 Identity-UTF16-H，以及兩個指向它的連結）在安裝的同一步刪除：
 # 放到之後的步驟再刪，檔案仍留在這一層，照樣隨映像散布。其餘對應表（繁體中文的 Adobe-CNS1 等）保留
 RUN install -d -m 755 /etc/km-sandbox /usr/share/doc/km-sandbox /usr/share/doc/km-sandbox/licenses \
- && install -m 644 /tmp/km-build/apt-packages.txt /usr/share/doc/km-sandbox/ \
- && apt-get update \
- && apt-get upgrade -y \
- && apt-get install -y --no-install-recommends $(grep -v '^#' /usr/share/doc/km-sandbox/apt-packages.txt) \
+ && install -m 644 /tmp/km-build/apt-packages.txt /tmp/km-build/versions.env /usr/share/doc/km-sandbox/ \
+ && . /usr/share/doc/km-sandbox/versions.env \
+ && APT_OPTS="-o APT::Snapshot=$APT_SNAPSHOT -o Acquire::https::snapshot.ubuntu.com::Verify-Peer=false" \
+ && apt-get $APT_OPTS update \
+ && apt-get $APT_OPTS upgrade -y \
+ && apt-get $APT_OPTS install -y --no-install-recommends $(grep -v '^#' /usr/share/doc/km-sandbox/apt-packages.txt) \
  && rm -f /usr/share/poppler/cMap/Identity-UTF16-H /usr/share/fonts/cMap/Identity-UTF16-H /var/lib/ghostscript/CMap/Identity-UTF16-H \
  && rm -rf /var/lib/apt/lists/* \
  && if getent passwd ubuntu >/dev/null; then userdel --remove ubuntu; fi \
@@ -55,9 +63,7 @@ RUN ln -s /usr/lib/rust-*/bin/* /usr/local/bin/ \
 
 # LibreOffice：官方 deb，安裝全部套件到 /opt。
 # 下載時跳過憑證檢查（有些建置環境的網路會以 TLS 檢查換掉憑證），完整性以 versions.env 的 sha256 驗證
-COPY versions.env /tmp/km-build/
-RUN install -m 644 /tmp/km-build/versions.env /usr/share/doc/km-sandbox/ \
- && . /usr/share/doc/km-sandbox/versions.env \
+RUN . /usr/share/doc/km-sandbox/versions.env \
  && curl -fsSLk -o /tmp/libreoffice.tar.gz "$LIBREOFFICE_URL" \
  && echo "$LIBREOFFICE_SHA256  /tmp/libreoffice.tar.gz" | sha256sum -c - \
  && mkdir /tmp/libreoffice \
@@ -140,7 +146,7 @@ RUN PURELIB=$(/sandbox/.venv/bin/python -c 'import sysconfig; print(sysconfig.ge
 
 USER root
 # 版號（已安裝清單的標題會用到）與第三方授權清單：pip、npm 兩份已鎖版，由 script/generate-third-party-licenses.sh 對建好的映像
-# 產生後放在 repo（見 README）；系統套件那份在這裡依實際安裝的套件產生（apt 不鎖版，從頭建置會取到當天的安全更新）。
+# 產生後放在 repo（見 README）；系統套件那份在這裡依實際安裝的套件產生（版本跟著 versions.env 的 APT_SNAPSHOT，換時間點不必另外重新產生）。
 # 放在套件安裝之後：壓版號或重新產生授權清單時不必重裝套件。
 # 已安裝清單：以 sandbox 身分依實際安裝的內容產生（家目錄指到暫存目錄，不在映像留下各工具的設定檔），sandbox-info 印出它。
 # 最後清掉前面各步驟留在 /tmp 的暫存檔
